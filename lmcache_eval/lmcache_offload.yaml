@@ -1,0 +1,13 @@
+chunk_size: 256
+local_cpu: true
+max_local_cpu_size: 1
+local_disk: "file://./local_disk/"
+max_local_disk_size: 100.0
+# enable_async_loading: true
+use_layerwise: false
+save_decode_cache: True
+
+extra_config:
+  enable_kv_compression: true
+  kv_compressor: "dietgpu" 
+  enable_gpu_offload_buffer: true

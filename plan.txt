@@ -1,0 +1,13 @@
+
+1. 分析开销来源
+1.1 SimBench/benchmarks/dietgpu_bench.py 我在这里测试时，PCIE带宽有 55GB/s, 压缩后的IO带宽有 80 GB/s 因为复用buffer+消除内存分配
+1.2 使用LMcache只测试存储后端的带宽只有 49 GB/s 加上压缩（streamed）只有66 GB/s, 加上 vllm后存储后端的带宽只有 46 GB/s 加上压缩（streamed）只有46 GB/s
+1.3 请你帮我分析开销来源（必须要给出涉及了哪些代码片段，必要时候可以写一些测试进行profiling），并给出可能的优化方案
+1.4 可能的原因在于 doc_analysis.md
+
+2. 如何进行优化
+2.1  测试脚本 LMCache/tests/test_retrieve_performance.py
+2.2 是否需要重构处理逻辑，加调度器来处理了IO请求，对于压缩后端使用单独的逻辑，尽可能重叠各部分开销
+2.3 先从LMCache/tests/test_retrieve_performance.py 这个脚本开始，让性能尽可能达到理论上限
+2.3.1 尽可能从49GB/s -> 55 GB/s 
+2.3.2 尽可能让加速比接近压缩比

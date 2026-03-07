@@ -1,0 +1,8 @@
+chunk_size: 256
+local_cpu: true
+max_local_cpu_size: 8.0
+local_disk: "file://./local_disk/"
+max_local_disk_size: 100.0
+use_layerwise: false
+
+extra_config: {'use_odirect': True}

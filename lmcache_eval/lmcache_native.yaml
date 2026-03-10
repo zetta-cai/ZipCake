@@ -1,0 +1,33 @@
+# ZipCake Native Backend Configuration for vLLM
+# Usage:
+#   export LMCACHE_CONFIG_FILE=/path/to/lmcache_native.yaml
+#   vllm serve <model> --kv-transfer-config '{"kv_connector":"LMCacheConnectorV1","kv_role":"kv_both"}'
+
+# Chunk size (tokens per chunk)
+chunk_size: 256
+
+# Enable local CPU DRAM offloading
+local_cpu: true
+max_local_cpu_size: 16.0   # GB
+
+# Enable local SSD offloading (optional)
+local_disk: "file://./zipcake_cache/"
+max_local_disk_size: 100.0  # GB
+
+# Compression config via extra_config
+extra_config:
+  # Enable ZipCake native backend (C++ DietGPU compression)
+  enable_native_backend: true
+
+  # Compression settings
+  enable_kv_compression: true
+  kv_compressor: "dietgpu"
+
+  # DietGPU tuning
+  dietgpu_temp_mem_bytes: 67108864      # 64 MB
+  pipeline_num_slots: 2                  # double-buffer
+  pipeline_batch_size: 2                # chunks per DietGPU call
+  gpu_staging_buffer_bytes: 268435456    # 256 MB per slot
+
+  # GPU offload buffer (for PCIe transfer overlap)
+  enable_gpu_offload_buffer: true

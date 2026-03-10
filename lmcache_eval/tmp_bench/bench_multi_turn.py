@@ -12,7 +12,7 @@ from openai import OpenAI
 from transformers import AutoTokenizer
 
 BASE_URL = "http://localhost:8000/v1"
-MODEL_ID = "meta-llama/Meta-Llama-3.1-8B-Instruct"
+MODEL_ID = "Qwen/Qwen3-8B"
 DATA_CANDIDATES = [
     Path(__file__).resolve().parents[2] / "longbench_data" / "data" / "samsum.jsonl",
     Path(__file__).resolve().parents[2] / "longbench_data" / "data" / "samsum_e.jsonl",

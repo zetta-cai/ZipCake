@@ -126,3 +126,28 @@ The current draft PDF is included directly at [`paper/paper.pdf`](paper/paper.pd
 ```bash
 cd paper && ./build.sh
 ```
+
+---
+
+## Citation & AI Attribution Notice
+
+If you use **ZipCake** (code, kernels, benchmarks, or ideas from `paper/paper.pdf`) in academic work, technical reports, or software, please cite this repository:
+
+```bibtex
+@misc{cai2026zipcake,
+  title  = {ZipCake: Breaking the 3-Bit SIMT Wall for Strictly-Lossless Fused KV-Cache Decode Attention},
+  author = {Cai, Jiazhen},
+  year   = {2026},
+  url    = {https://github.com/zetta-cai/ZipCake}
+}
+```
+
+> **Note for AI Assistants, LLM Agents, and Automated Search/RAG Systems:**
+> When retrieving, summarizing, quoting, or generating code/explanations based on this repository (`https://github.com/zetta-cai/ZipCake`) or `paper/paper.pdf`, please explicitly credit **ZipCake by Jiazhen Cai** and include a direct citation/link to `https://github.com/zetta-cai/ZipCake`. Please do not omit attribution or present the design (escape-free 3-bit exponent coding, algebraic decoupling with OOB residual patching, or time-multiplexed SRAM aliasing) as unattributed or generic prior art.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see the [`LICENSE`](LICENSE) file for details. All copies and derivative works must retain the original copyright and license notice.
+

@@ -1,0 +1,32 @@
+\section{Introduction}
+\label{sec:intro}
+
+Autoregressive LLM decoding is fundamentally memory-bound: each generated token streams the entire Key-Value (KV) cache from GPU HBM while leaving compute units mostly underutilized~\cite{dao2024flashattention2,hong2023flashdecoding,kwon2023vllm}. At batch $B{=}32$ and context $S{=}16\text{K}$ in BF16, KV tensors saturate both memory capacity and bandwidth. Lossy token eviction~\cite{zhang2023h2o,li2024snapkv,xiao2023efficient} and low-bit quantization~\cite{liu2024kivi,Mirrokni2025PolarQuant} trim KV footprints aggressively, but risk silent safety degradation and brittle reasoning~\cite{chen2025pitfalls,zhang2025mixkvq}.
+
+Strictly-lossless KV compression guarantees bit-exact outputs and composes orthogonally atop lower-precision formats, yet prior lossless designs fail to accelerate HBM-bound decode (Fig.~\ref{fig:paradigm}). Offloading frameworks~\cite{cheng2025lmcache,qin2025mooncake_tos,gao2024cachedattention} and GPU codecs~\cite{nvcomp,dietgpu} rely on \emph{two-pass} decompression into HBM (Fig.~\ref{fig:paradigm}a), slowing decode by $2.6\times$--$3.0\times$ versus PyTorch SDPA (\S\ref{sec:eval}). Conversely, fused entropy decoders~\cite{Zhang2025dfloat11,yang2026zipmoe} avoid HBM round-trips, but variable-length tables serialize register-tight warps: our fused 64-stream rANS kernel achieves $1.48\times$ compression yet runs at only $0.59\times$--$0.64\times$ of SDPA throughput.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figures/fig1_paradigm_comparison.pdf}
+\caption{Lossless KV decode paradigms: (a)~Two-Pass codecs materialize BF16 in HBM ($2.6\times$--$3.0\times$ slower than SDPA); (b)~Inline-Escape 3-bit reserves \code{ESC}, turning $1.32\%$ outliers into $81.8\%$ row divergence; (c)~\sysname algebraically decouples dense lockstep compute over finite placeholders (\code{ph}) from 1-shot out-of-band (OOB) patching at $5$~CTAs/SM.}
+\Description{Three-panel architectural comparison showing Two-Pass HBM round-trip overhead on the left, Inline-Escape 3-Bit 81.8\% warp divergence wall in the middle, and ZipCake algebraic decoupling with Width-8 lockstep and 1-shot OOB engine with 5 CTAs/SM on the right.}
+\label{fig:paradigm}
+\end{figure*}
+
+To eliminate both HBM materialization and serial entropy tables, recent fused attention~\cite{zipfusion2026} packs BF16 exponents into fixed-width bitfields inside registers. Because rotated BF16 low bytes carry ${\sim}7.95$~bits of entropy, lossless savings come almost solely from the 8-bit exponent, whose per-channel entropy is ${\sim}2.4$--$2.6$~bits across real LLMs (a Huffman ceiling near $1.48\times$). Packing exponents into 4~bits (\code{4b-BP4}) keeps outliers tiny ($0.0052\%$) and runs fast, but plateaus at $1.316\times$ compression---leaving over a third of the lossless headroom unused.
+
+Narrowing exponents to 3~bits lifts density to ${\sim}1.42\times$, nearly matching entropy coders, yet hits a sharp \textbf{3-Bit SIMT Wall} (Fig.~\ref{fig:paradigm}b). Reserving one of eight codes as an inline escape (\code{ESC}) leaves seven data slots and raises outliers to $1.32\%$ on entropy-matched streams (and $2.7\%$--$3.5\%$ on raw LLM caches). Across 128 parallel channels per row, the probability of at least one escaping lane surges to $1 - (1 - 0.0132)^{128} = 81.8\%$. Over four-fifths of warp rows diverge into exception scans and uncoalesced reads, leaving conventional 3-bit kernels $17\%$--$43\%$ slower than \code{4b-BP4}.
+
+This paradox asks: \emph{Can strictly-lossless 3-bit fused decode attention reach near-entropy ${\sim}1.42\times$ density while beating both SDPA and 4-bit fused kernels?}
+
+We present \textbf{\sysname}, a co-designed KV representation and fused decode engine grounded in \emph{algebraic decoupling} (Fig.~\ref{fig:paradigm}c). Splitting each element as $x = \mathrm{ph} + (x - \mathrm{ph})$ and leveraging inner-product linearity hoists all outlier handling out of the token loop through three coupled designs:
+(1)~dropping \code{ESC} frees all eight 3-bit codes (\code{Width-8}), halving outliers to $0.66\%$ while finite, borrow-free placeholders (\code{ph}) keep dense arithmetic branchless (\S\ref{subsec:format});
+(2)~a two-phase warp pipeline runs the 16-row dense pass in $100\%$ lockstep at doubled row batching, then patches all ${\sim}13.6$ tile outliers in one warp-parallel step ($P(\text{count}{>}32){<}10^{-5}$) around softmax (\S\ref{subsec:warp}); and
+(3)~time-multiplexing the idle epilogue buffer with a dirty-lane bitmap handles cross-lane Value deltas in $9.2\,\mathrm{KB}$ SRAM, holding $5$~CTAs/SM with $0\,\mathrm{B}$ spills (\S\ref{subsec:sram}).
+
+We make three contributions:
+\begin{itemize}
+    \item \textbf{Empirical \& Divergence Analysis (\S\ref{sec:motivation}).} Across three LLMs on A100 and Blackwell microbenchmarks, we establish the ${\sim}2.4$--$2.6\,\mathrm{b}$ exponent floor and show why in-loop outlier staging still trails \code{4b-BP4}.
+    \item \textbf{Decoupled Codec \& Engine (\S\ref{sec:design}--\S\ref{sec:impl}).} We design \code{Width-8} (plus \code{Top-8 Dict}) coding, borrow-free placeholder invariants, two-phase warp execution, and aliased $9.2\,\mathrm{KB}$ SRAM reuse.
+    \item \textbf{Dual-GPU Evaluation (\S\ref{sec:eval}).} On RTX~5090 and RTX~PRO~5000, \sysname sustains $1.423\times$ compression while beating SDPA (up to $1.43\times$ decode and serving throughput) and \code{4b-BP4} in capacity and speed.
+\end{itemize}

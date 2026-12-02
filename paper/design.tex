@@ -1,0 +1,58 @@
+\section{\sysname Design}
+\label{sec:design}
+
+\subsection{Overview: Algebraic Decoupling Across Tiers}
+\label{subsec:overview}
+
+\sysname exploits attention's linear contractions to split each KV element into an in-window placeholder plus a sparse residual: $x_{r,c}^{\text{true}} = \mathrm{ph}_c + (x_{r,c}^{\text{true}} - \mathrm{ph}_c)$. Figure~\ref{fig:arch} traces how one $16{\times}128$ warp tile flows across three hardware tiers. Off-chip HBM stores $2,878\,\mathrm{B}$/tile ($11.24\,\mathrm{b/elem}$) across low bits, escape-free 3-bit exponents with inline placeholders, channel baselines, and 4-byte OOB records. Inside the SM, \textbf{Tier~1 (Warp Registers)} runs Phase~1 in $100\%$ lockstep within $96$~regs/thread ($0\,\mathrm{B}$ spills), computing placeholder scores $Q{\cdot}K_{\text{ph}}^\top$ (Step~1) and outputs $P{\cdot}V_{\text{ph}}$ (Step~4). \textbf{Tier~2 ($9.2\,\mathrm{KB}$ SRAM)} runs Phase~2 in one warp-parallel step: patching Key deltas into the $1\,\mathrm{KB}$ score buffer before online softmax (Step~2) and scattering Value deltas into an aliased $8\,\mathrm{KB}$ scratchpad (Step~3), where a dirty-lane bitmap folds touched columns into registers (Step~5) and zeroes slots before the epilogue writes BF16~$O$.
+
+\subsection{Format: Escape-Free Coding \& Placeholders}
+\label{subsec:format}
+
+Once outliers move out-of-band, the dense stream needs no \code{ESC} code. \sysname assigns all eight 3-bit codes to data across two modes (Fig.~\ref{fig:arch}, HBM):
+\begin{itemize}
+    \item \textbf{Width-8 Mode (\sysname, default):} Per channel~$c$, calibration chooses an 8-bit upper bound $b_c$ maximizing coverage over $[b_c{-}7, b_c]$, storing $\delta_3 = b_c - E \in [0, 7]$ ($128\,\mathrm{B}$ baselines/head).
+    \item \textbf{Top-8 Dict Mode (\sysname-Dict):} For bimodal layers, an 8-entry per-head LUT holds the top eight exponents, assigning the smallest to index~7 as the placeholder key.
+\end{itemize}
+Reclaiming the 8th code halves outliers from $1.32\%$ to $0.661\%$ (${\sim}13.6$ entries per warp tile).
+
+\para{Borrow-Free Placeholder Invariant.} Naive zero placeholders can underflow across packed bytes during 4-channel subtraction $(b_c - \delta_3)$, while extreme exponents risk NaN/Inf or cancellation when subtracted out-of-band. For each OOB entry, \sysname emits low byte $0$ and code $\delta_{\text{ph}} = \min(7, b_c)$ (index~7 in Dict mode). Under \code{Width-8}, this enforces:
+\begin{equation}
+0 \le \delta_3 \le \min(7, b_c) \le b_c \implies b_c - \delta_3 \in [0, 255],
+\label{eq:borrow}
+\end{equation}
+preventing cross-byte borrows while keeping $\mathrm{ph}_c = 2^{\max(0, b_c{-}7)-127}$ strictly finite and tiny.
+
+\para{Coalesced 4-Plane Layout.} Each warp tile aligns an 8-bit low plane ($8.00\,\mathrm{b/elem}$), a packed 3-bit exponent plane ($3.00\,\mathrm{b/elem}$), baselines (${\approx}0.001\,\mathrm{b/elem}$), and an OOB stream indexed by an 8-byte tile descriptor (${\approx}0.24\,\mathrm{b/elem}$; each 4-byte record packs 16-bit BF16 value, 4-bit row, and 7-bit channel), sustaining $11.24\,\mathrm{b/elem}$ ($1.423\times$).
+
+\subsection{Execution: Two-Phase Decoupled Warp Engine}
+\label{subsec:warp}
+
+By linearity, exact scores $S_{g,r}^{\text{true}}$ and outputs $O_g^{\text{true}}$ decompose cleanly over Key and Value OOB sets $\mathcal{O}_K(r)$ and $\mathcal{O}_V$:
+\begin{align}
+S_{g,r}^{\text{true}} &= S_{g,r}^{\text{ph}} + \!\!\sum_{c \in \mathcal{O}_K(r)}\!\! q_{g,c} \bigl(k_{r,c}^{\text{true}} - \mathrm{ph}_c\bigr), \label{eq:kpatch} \\
+O_g^{\text{true}} &= O_g^{\text{ph}} + \!\!\sum_{(r,c) \in \mathcal{O}_V}\!\! p_{g,r} \bigl(v_{r,c}^{\text{true}} - \mathrm{ph}_c\bigr) e_c. \label{eq:vpatch}
+\end{align}
+
+\para{Phase 1: Lockstep Dense Compute (G1).} Because placeholders obey Eq.~\eqref{eq:borrow} and decode identically to normal values, the 16-row main loop unpacks four BF16 entries per lane in pure lockstep (Fig.~\ref{fig:arch}, Tier~1), freeing outlier registers to double dot-product batching ($4$ vs.\ $2$ rows).
+
+\para{Phase 2: Single-Step OOB Patching (G2).} With $p_{\text{out}}{=}0.66\%$ ($\lambda \approx 13.6$ per warp tile), the binomial tail exceeding warp width 32 is $P(\text{count} > 32) < 10^{-5}$, so $>99.99\%$ of tiles complete patching in one parallel step (a compact loop handles rare bursts):
+\begin{itemize}
+    \item \emph{Pre-softmax Key patching:} Because softmax is non-linear, active lanes gather scaled Query entries and atomically add Eq.~\eqref{eq:kpatch} deltas into the $4{\times}16$ score buffer \emph{before} online softmax, preserving exact tile maxima $m$ and normalizers $l$.
+    \item \emph{Post-softmax Value patching:} Active lanes apply normalized weights $p_{g,r}$, accumulate Eq.~\eqref{eq:vpatch} deltas into shared memory, and flag touched 4-channel groups for register folding.
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figures/fig3_sram_lifecycle.pdf}
+\caption{CTA resource allocation and time-multiplexed SRAM lifecycle ($G{=}4$). Reusing the $8\,\mathrm{KB}$ epilogue buffer during the KV Tile-Loop Stage shrinks per-CTA shared memory from $17.2\,\mathrm{KB}$ to $9.2\,\mathrm{KB}$, preserving $5$~CTAs/SM occupancy.}
+\Description{Two-panel resource diagram showing register and shared memory budgets vs 48 KB SM limit on the left, and KV Tile-Loop Stage to Cross-Warp Epilogue Stage time-multiplexed buffer lifecycle on the right.}
+\label{fig:sram}
+\end{figure*}
+
+\subsection{Memory: Dual-Purpose SRAM Aliasing}
+\label{subsec:sram}
+
+Decoupled Value patching creates an on-chip memory bottleneck: an OOB record at arbitrary \code{(row, col)} targets an accumulator owned by lane $\lfloor \code{col}/4 \rfloor$ rather than the fetching lane. Allocating a separate $8\,\mathrm{KB}$ scatter buffer ($4\text{ warps} \times G{=}4 \times 128\text{ cols}$ in FP32) beside the $8\,\mathrm{KB}$ epilogue buffer and $1\,\mathrm{KB}$ score buffer inflates CTA SRAM to $17.2\,\mathrm{KB}$, slashing $48\,\mathrm{KB}$ SM occupancy from $5$ to $2$~CTAs/SM (Fig.~\ref{fig:sram}a).
+
+\sysname eliminates this penalty via \emph{time-multiplexed SRAM aliasing} across disjoint kernel lifetimes (Fig.~\ref{fig:sram}b). During the \textbf{KV Tile-Loop Stage}, the $8\,\mathrm{KB}$ epilogue buffer serves as the sparse Value scratchpad. A 32-bit dirty-lane bitmap identifies the ${\sim}10$ touched lanes per tile, which fold shared deltas into register $O_{\text{reg}}$ via vectorized loads and eagerly zero-reset their slots to \code{0.0f}, guaranteeing a clean buffer for the \textbf{Cross-Warp Epilogue Stage}. A $1\,\mathrm{KB}$ union similarly aliases scores with the $64\,\mathrm{B}$ per-warp LSE pairs, holding SRAM to $9,216\,\mathrm{B}$/CTA ($5$~CTAs/SM, $96$~regs/thread, $0\,\mathrm{B}$ spills).

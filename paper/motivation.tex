@@ -1,0 +1,72 @@
+\section{Background and Motivation}
+\label{sec:motivation}
+
+\subsection{BF16 Structure \& Online KV Constraints}
+\label{subsec:bg}
+
+A BF16 word holds a 1-bit sign $S$, an 8-bit exponent $E$, and a 7-bit mantissa $M$. Because $S$ splits $E$ across byte boundaries in natural bit order, rotating each 16-bit word right by one bit aligns $E$ in the upper byte and isolates the high-entropy lower byte $(M \ll 1) \mid S$~\cite{Zhang2025dfloat11}. Unlike static model weights compressed offline, KV caches append new tokens on every decode step, requiring single-pass online calibration alongside register-resident attention decoding.
+
+\subsection{Compressibility of Real LLM KV Caches}
+\label{subsec:locality}
+
+To bound compressibility and calibration granularity, we profiled layer-wise KV caches ($S{=}2048$) across \code{Llama-3-8B-Instruct}~\cite{grattafiori2024llama3}, \code{Qwen2.5-7B-Instruct}~\cite{bai2023qwen}, and \code{Qwen3-8B-Base}~\cite{yang2025qwen3} on an NVIDIA A100-SXM4-80GB (Table~\ref{tab:a100_real_kv}). Rotated low bytes exhibit $7.94$--$7.97$~bits of entropy, confirming lossless savings arise almost exclusively from exponents.
+
+Two findings guide our design. First, exponent distributions cluster tightly within each head channel, so per-channel shifting cuts Key entropy from $2.73$--$2.89\,\mathrm{b}$ to $2.36$--$2.46\,\mathrm{b}$; even on \code{Qwen3-8B}'s unnormalized pre-RoPE Keys, channel baselines drop entropy from $3.09\,\mathrm{b}$ ($90.09\%$ coverage) to $2.36\,\mathrm{b}$ ($97.12\%$). Second, one baseline per channel covers $96.51\%$--$97.26\%$ of exponents within seven consecutive values, letting fixed-width 3-bit coding ($1.422\times$--$1.426\times$) match 10-bit \code{rANS} ($1.416\times$--$1.439\times$) within $4\%$ of Huffman coding (\code{DFloat11}), whereas \code{4b-BP4} plateaus at $1.316\times$.
+
+\obsbox{1}{Per-Channel 3-Bit Coding Matches Entropy Coders}{Per-channel exponent shifting captures $>96.5\%$ of real LLM KV exponents in 3~bits, delivering ${\sim}1.42\times$ compression without variable-length tables.}
+
+\begin{table}[t]
+\centering
+\caption{Strictly-lossless BF16 KV locality and compression ratios across three LLMs ($S{=}2048$, A100). Per-channel 3-bit coding matches \code{rANS} within 4\% of Huffman coding.}
+\label{tab:a100_real_kv}
+\resizebox{\linewidth}{!}{
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llccc}
+\toprule
+\textbf{Tensor / Metric} & & \textbf{Llama-3-8B} & \textbf{Qwen2.5-7B} & \textbf{Qwen3-8B} \\
+\midrule
+$K_{\text{post}}$ exp entropy & $H_{\text{layer}} \to H_{\text{ch}}$ & $2.73 \to 2.39\mathrm{b}$ & $2.83 \to 2.36\mathrm{b}$ & $2.89 \to 2.46\mathrm{b}$ \\
+$V$ exp entropy               & $H_{\text{layer}} \to H_{\text{ch}}$ & $2.65 \to 2.56\mathrm{b}$ & $2.67 \to 2.59\mathrm{b}$ & $2.67 \to 2.59\mathrm{b}$ \\
+Per-channel Top-7 cov.        & $K_{\text{post}}$ / $V$ & $97.26 / 96.69\%$ & $97.19 / 96.51\%$ & $96.68 / 96.53\%$ \\
+\midrule
+\code{4b-BP4} (uniform tile base)   & & $1.316\times$ & $1.316\times$ & $1.316\times$ \\
+3-Bit Head-Dict baseline            & & $1.413\times$ & $1.405\times$ & $1.400\times$ \\
+\textbf{3-Bit Per-Channel Base}     & & $\mathbf{1.426\times}$ & $\mathbf{1.425\times}$ & $\mathbf{1.422\times}$ \\
+\code{rANS} (10-bit entropy coder)  & & $1.439\times$ & $1.416\times$ & $1.424\times$ \\
+\code{DFloat11} (Huffman ceiling)   & & $1.487\times$ & $1.479\times$ & $1.475\times$ \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+\subsection{The 3-Bit SIMT Divergence Wall}
+\label{subsec:wall}
+
+Converting 3-bit savings into decode speed fails when outlier checks remain inside the warp row loop. In fused decode~\cite{hong2023flashdecoding}, a CTA partitions each $64{\times}128$ KV tile across 4~warps; each warp scans 16 rows where 32 lanes process 4 channels apiece ($128$ elements/row). Under \code{4b-BP4} (15 data slots), outliers are just $0.0052\%$, so ${\sim}90\%$ of 2,048-element tiles run exception-free. Under conventional 3-bit inline escaping (\code{3b-IE}), reserving \code{ESC} leaves 7 data slots; raw LLM traces ($2.7\%$--$3.5\%$ tail) trigger divergence on $>97\%$ of rows, and even our conservative entropy-matched workload ($H_{\text{exp}}{=}2.43\,\mathrm{b}$, $p_{\text{out}}{=}1.32\%$, ${\sim}27$ outliers/tile) diverges on nearly every row:
+\begin{equation}
+P(\text{row diverges}) = 1 - (1 - 0.0132)^{128} = 81.8\%.
+\label{eq:div}
+\end{equation}
+
+Profiling \code{3b-IE} at $B{=}32, G{=}4, S{=}16\text{K}$ shows three bottlenecks (Fig.~\ref{fig:paradigm}b): (1)~$81.8\%$ of rows stall ${\sim}30$ idle lanes for warp scans and uncoalesced reads; (2)~live outlier state halves dot-product batching ($2$ vs.\ $4$ rows), slowing RTX~5090 latency to $1.213\,\mathrm{ms}$ (vs.\ $1.036\,\mathrm{ms}$ for \code{4b-BP4}; \code{Tile-3b} degrades to $1.482\,\mathrm{ms}$); and (3)~in-loop mitigations---staging outliers in SMEM (\code{3b-SMEM}, $1.101\,\mathrm{ms}$) or pre-scanning lane masks (\code{3b-PreScan}, $1.114\,\mathrm{ms}$)---still branch inside the hot loop and trail \code{4b-BP4} on both GPUs (\S\ref{sec:eval}).
+
+\obsbox{2}{In-Loop Checks Create the 3-Bit SIMT Wall}{Because $1.32\%$ outliers trigger divergence on $81.8\%$ of 128-element warp rows, any per-row exception test forfeits SIMT efficiency. Breaking this wall requires hoisting all outlier restoration out of the dense loop.}
+
+\subsection{Design Goals}
+\label{subsec:goals}
+
+Observations~1 and~2 establish three design goals:
+\begin{itemize}
+    \item \textbf{G1 (Lockstep Main Loop):} Eliminate all data-dependent branches and warp votes from the 16-row loop at 4-row batching.
+    \item \textbf{G2 (Single-Step Patching):} Halve outlier density and restore residuals in one warp-parallel pass while keeping ${\sim}1.42\times$ density.
+    \item \textbf{G3 (Zero Occupancy Loss):} Match 4-bit SM occupancy ($5$~CTAs/SM at GQA $G{=}4$, $0\,\mathrm{B}$ spills) within $9.2\,\mathrm{KB}$ SRAM.
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.84\textwidth]{figures/fig2_operator_dataflow.pdf}
+\caption{\sysname physical GPU memory hierarchy and operator dataflow ($G{=}4, d{=}128$). \textbf{Off-Chip HBM} stores four per-warp planes ($2,878\,\mathrm{B}$/tile). \textbf{Tier~1 (Warp Registers)} executes lockstep $Q{\cdot}K_{\text{ph}}^\top$ and $P{\cdot}V_{\text{ph}}$ ($96$~regs/thr), while \textbf{Tier~2 ($9.2\,\mathrm{KB}$ SRAM)} performs 1-shot OOB patching (Steps~2--3), softmax, ${\sim}10$-lane folding (Step~5), and epilogue reduction.}
+\Description{FlashAttention-style physical memory hierarchy diagram with Off-Chip HBM compressed planes on the left, On-Chip SM Tier 1 Warp Register File and matrix compute at top right, and Tier 2 9.2 KB SRAM Bank 1 and Bank 2 at bottom right, with numbered steps 1 through 5.}
+\label{fig:arch}
+\end{figure*}

@@ -1,0 +1,74 @@
+\documentclass[sigconf,nonacm,10pt]{acmart}
+
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{multirow}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{xspace}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{balance}
+
+\newcommand{\sysname}{ZipCake\xspace}
+\newcommand{\para}[1]{\smallskip\noindent\textbf{#1}}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\expref}[1]{\textbf{Exp\##1}}
+\newcommand{\obsbox}[3]{%
+  \vspace{3pt}
+  \noindent\fbox{\parbox{0.97\linewidth}{%
+    \textbf{Observation #1 (#2).} #3%
+  }}%
+  \vspace{3pt}
+}
+
+\setlist{leftmargin=*, topsep=1.5pt, itemsep=0.5pt, parsep=0pt}
+\setlength{\textfloatsep}{5.0pt plus 1.5pt minus 1.5pt}
+\setlength{\dbltextfloatsep}{5.5pt plus 1.5pt minus 1.5pt}
+\setlength{\abovecaptionskip}{2.0pt}
+\setlength{\belowcaptionskip}{0pt}
+\setlength{\bibsep}{0.6pt}
+\setcounter{dbltopnumber}{1}
+\renewcommand{\dbltopfraction}{0.88}
+\renewcommand{\textfraction}{0.08}
+
+\begin{document}
+
+\settopmatter{printfolios=true}
+
+\title{\sysname: Breaking the 3-Bit SIMT Wall for Strictly-Lossless Fused KV-Cache Decode Attention}
+
+\author{Anonymous Submission}
+\affiliation{\institution{Under Double-Blind Review}\city{}\country{}}
+
+\begin{abstract}
+Long-context LLM decoding is bottlenecked by Key-Value (KV) cache capacity and HBM bandwidth. Strictly-lossless KV compression preserves bit-exact outputs without risking silent accuracy regressions, yet forces a sharp trade-off between density and warp efficiency. Two-pass codecs and entropy coders stall HBM-bound decode, leaving fused fixed-width exponent packing as the viable path. However, 4-bit packing (\code{4b-BP4}) stalls at $1.316\times$, whereas 3-bit packing lifts density to ${\sim}1.42\times$ at the cost of a $1.32\%$ outlier tail. Across 128 channels per attention row, this tail triggers warp divergence on $1 - (1 - 0.0132)^{128} = 81.8\%$ of rows, slowing conventional 3-bit kernels by $17\%$--$43\%$ behind 4-bit packing.
+
+We present \sysname, a strictly-lossless KV compression and fused decode system that resolves this paradox via \emph{algebraic decoupling}. Using inner-product linearity, \sysname separates a $100\%$ lockstep dense pass over finite, borrow-free placeholders from a single-step out-of-band (OOB) residual patch. Removing inline escape codes frees all eight 3-bit slots (\code{Width-8}), halving outliers to $0.66\%$ (${\sim}13.6$ per warp tile), while time-multiplexing epilogue SRAM via a dirty-lane bitmap preserves $5$~CTAs/SM ($9.2\,\mathrm{KB}$, $0\,\mathrm{B}$ spills). On RTX~5090 and RTX~PRO~5000, \sysname sustains $1.423\times$ bit-exact compression, speeds up $B{=}32, S{=}16\text{K}$ decode by $1.35\times$ ($2,179\,\mathrm{GB/s}$) and $1.43\times$ ($1,469\,\mathrm{GB/s}$) over SDPA, lifts equal-VRAM \code{Llama3-8B-16K} throughput by $1.24\times$ and $1.43\times$, and surpasses \code{4b-BP4} in capacity and speed.
+\end{abstract}
+
+\maketitle
+
+\begin{sloppypar}
+\input{introduction}
+\input{motivation}
+\input{design}
+\input{impl}
+\input{evaluation}
+\input{related}
+\input{conclusion}
+\end{sloppypar}
+
+\clearpage
+\balance
+{\footnotesize
+\bibliographystyle{sty/acm/ACM-Reference-Format}
+\bibliography{paper}
+}
+
+\end{document}

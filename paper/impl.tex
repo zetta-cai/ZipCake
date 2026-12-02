@@ -1,0 +1,8 @@
+\section{Implementation}
+\label{sec:impl}
+
+We implement \sysname as a PyTorch C++/CUDA extension with $1,232$~LoC of CUDA kernels inside a $5.8\text{K}$-LoC runtime. Compiled with \code{nvcc -O3 --use\_fast\_math}, \code{ptxas -v} verifies $0\,\mathrm{B}$ stack and $0\,\mathrm{B}$ spills across all 26 entry points on \code{sm\_80}, and all production GQA ($G \in \{1,4,8\}$), compression, and calibration kernels on \code{sm\_120}.
+
+\para{Warp-Level Unpacking \& Sparse Folding.} In Phase~1, lanes issue 128-bit coalesced loads (\code{uint4}) for low bits and packed exponent words, extract 3-bit deltas via \code{\_\_funnelshift\_r}, reconstruct four parallel exponents without borrow (subtraction under \code{Width-8}, or \code{\_\_byte\_perm} lookup under \code{Top-8}), and interleave bytes via two \code{\_\_byte\_perm} calls into paired \code{BF16} registers. In Phase~2, active lanes gather Query entries via \code{\_\_shfl\_sync}, accumulate sparse deltas via shared \code{atomicAdd}, compute the dirty bitmap via \code{\_\_reduce\_or\_sync}, and execute vectorized \code{float4} fold-and-zero updates on \code{smem.o}.
+
+\para{Calibration \& Dispatch.} One-pass calibration launches 8 CTAs per head-batch ($256$ threads) over a padded histogram (\code{smem\_hist[256][17]}) free of 16-way bank conflicts. Compression aggregates warp outliers via \code{\_\_ballot\_sync} and \code{\_\_popc} with one global \code{atomicAdd} per tile; standalone decompression runs purely in registers ($30$--$32$ regs, $0\,\mathrm{B}$ SMEM). Fused decoding dispatches Split-KV over long contexts and maps low-concurrency $G{=}8$ ($B{\cdot}H_{kv} \le 16$) to split-query $G{=}4$ CTAs at $5$~CTAs/SM.

@@ -1,0 +1,4 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented \sysname, a strictly-lossless KV compression and fused decode system that resolves the 3-bit compression-versus-SIMT paradox via algebraic decoupling. Pairing \code{Width-8} coding and borrow-free placeholders for a $100\%$ lockstep loop with 1-shot OOB patching over aliased SRAM, \sysname sustains $1.423\times$ bit-exact compression on RTX~5090 and PRO~5000 while beating SDPA ($1.35\times$--$1.43\times$ decode; $1.24\times$--$1.43\times$ serving) and \code{4b-BP4} in capacity and speed.

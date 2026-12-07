@@ -10,12 +10,6 @@ __pycache__
 bench/*.json
 build/
 local_git_sha.txt
-paper/*.aux
-paper/*.bbl
-paper/*.blg
-paper/*.fdb_latexmk
-paper/*.fls
-paper/*.out
 tmp_data/
 upstream_*_diff.patch
 upstream_git_info.txt

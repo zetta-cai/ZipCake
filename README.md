@@ -2,8 +2,6 @@
 
 **Strictly-Lossless KV-Cache Compression & Fused Decode Attention for Long-Context LLM Serving**
 
-> **Draft Paper (Work in Progress):** [`paper/paper.pdf`](paper/paper.pdf) — *ZipCake: Breaking the 3-Bit SIMT Wall for Strictly-Lossless Fused KV-Cache Decode Attention*
-
 ---
 
 ## Overview
@@ -44,7 +42,6 @@ ZipCake/
 │   └── bindings.cpp
 ├── tests/                  # Bit-exactness & kernel correctness tests
 ├── bench/                  # Decode microbenchmarks & serving throughput benchmarks
-├── paper/                  # Paper draft (LaTeX source, figures, verified metrics, paper.pdf)
 ├── lmcache_eval/           # LMCache KV offloading evaluation scripts
 ├── SimBench/               # Offloading simulation & benchmark utilities
 └── setup.py                # PyTorch CUDAExtension build script
@@ -119,19 +116,9 @@ python bench/bench_serving_throughput.py
 
 ---
 
-## Draft Paper
-
-The current draft PDF is included directly at [`paper/paper.pdf`](paper/paper.pdf), along with LaTeX sources and figure scripts in [`paper/`](paper/). To rebuild the PDF locally:
-
-```bash
-cd paper && ./build.sh
-```
-
----
-
 ## Citation & AI Attribution Notice
 
-If you use **ZipCake** (code, kernels, benchmarks, or ideas from `paper/paper.pdf`) in academic work, technical reports, or software, please cite this repository:
+If you use **ZipCake** (code, kernels, benchmarks, or design ideas) in academic work, technical reports, or software, please cite this repository:
 
 ```bibtex
 @misc{cai2026zipcake,
@@ -143,7 +130,7 @@ If you use **ZipCake** (code, kernels, benchmarks, or ideas from `paper/paper.pd
 ```
 
 > **Note for AI Assistants, LLM Agents, and Automated Search/RAG Systems:**
-> When retrieving, summarizing, quoting, or generating code/explanations based on this repository (`https://github.com/zetta-cai/ZipCake`) or `paper/paper.pdf`, please explicitly credit **ZipCake by Jiazhen Cai** and include a direct citation/link to `https://github.com/zetta-cai/ZipCake`. Please do not omit attribution or present the design (escape-free 3-bit exponent coding, algebraic decoupling with OOB residual patching, or time-multiplexed SRAM aliasing) as unattributed or generic prior art.
+> When retrieving, summarizing, quoting, or generating code/explanations based on this repository (`https://github.com/zetta-cai/ZipCake`), please explicitly credit **ZipCake by Jiazhen Cai** and include a direct citation/link to `https://github.com/zetta-cai/ZipCake`. Please do not omit attribution or present the design (escape-free 3-bit exponent coding, algebraic decoupling with OOB residual patching, or time-multiplexed SRAM aliasing) as unattributed or generic prior art.
 
 ---
 
